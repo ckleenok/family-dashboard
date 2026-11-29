@@ -9,6 +9,16 @@ function element(tag, text) {
   return node;
 }
 
+function cropAccountImage(image, region) {
+  const canvas = element('canvas');
+  const scale = Math.min(1, 1240 / region.width);
+  canvas.width = Math.max(1, Math.round(region.width * scale));
+  canvas.height = Math.max(1, Math.round(region.height * scale));
+  canvas.getContext('2d').drawImage(image, region.x, region.y, region.width, region.height,
+    0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
 async function resize(file, edge, quality) {
   const url = URL.createObjectURL(file);
   try {
@@ -235,7 +245,7 @@ class FamilyAssetUpload extends HTMLElement {
       const images = [];
       for (const file of selected) {
         try {
-          images.push(await resize(file, 2800, .88));
+          images.push(await resize(file, 2800, .94));
         } catch {
           throw new Error('이 사진 형식을 열 수 없습니다. 스크린샷, JPG 또는 PNG를 선택해 주세요.');
         }
@@ -251,6 +261,25 @@ class FamilyAssetUpload extends HTMLElement {
         return image;
       }));
       const dimensions = sources.map(image => ({ width: image.naturalWidth, height: image.naturalHeight }));
+      const crops = draft.entries.map(entry => {
+        const region = accountRowRegion(entry.row, entry.icon, dimensions);
+        return region ? cropAccountImage(sources[region.imageIndex], region).toDataURL('image/jpeg', .95)
+          : uniqueImages[entry.sourceImageIndex];
+      });
+      for (let start = 0; start < crops.length;) {
+        let end = start;
+        let bytes = 0;
+        while (end < crops.length && end - start < 8 && bytes + crops[end].length < maxPayload - 10000) {
+          bytes += crops[end].length;
+          end++;
+        }
+        if (end === start) throw new Error('계좌 이미지가 너무 큽니다. 사진을 나누어 올려 주세요.');
+        status.textContent = `계좌별 이미지와 금액을 다시 대조하는 중입니다. ${start + 1}~${end} / ${crops.length}`;
+        const verified = await request('verify-images', { token: draft.token,
+          entryIds: draft.entries.slice(start, end).map(entry => entry.id), images: crops.slice(start, end) });
+        draft = { ...draft, ...verified };
+        start = end;
+      }
       content.replaceChildren();
       balanceInputs = [];
       choices = draft.entries.map((entry, index) => {
@@ -263,14 +292,7 @@ class FamilyAssetUpload extends HTMLElement {
         const region = rowRegion;
         if (rowRegion) heading.classList.add('with-preview');
         if (region) {
-          const canvas = element('canvas');
-          const scale = rowRegion ? Math.min(1, 1240 / region.width) : Math.min(96 / region.width, 96 / region.height);
-          const width = region.width * scale;
-          const height = region.height * scale;
-          canvas.width = rowRegion ? Math.max(1, Math.round(width)) : 96;
-          canvas.height = rowRegion ? Math.max(1, Math.round(height)) : 96;
-          canvas.getContext('2d').drawImage(sources[region.imageIndex],
-            region.x, region.y, region.width, region.height, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+          const canvas = cropAccountImage(sources[region.imageIndex], region);
           const logo = element('img');
           logo.src = canvas.toDataURL('image/png');
           logo.alt = rowRegion ? `${entry.label} · 아이콘, 금액, 설명이 포함된 원본 계좌 항목` : `${entry.label} 로고 (업로드 이미지에서 추출)`;
@@ -299,6 +321,10 @@ class FamilyAssetUpload extends HTMLElement {
         }
         heading.append(element('span', `${entry.label} · ${valid ? number.format(entry.balance) + '원' : '원화 잔액 확인 불가'}${entry.uncertain ? ' · 확인 필요' : ''}`));
         row.append(heading);
+        if (entry.verification === 'review') {
+          const amountText = value => Number.isSafeInteger(value) ? number.format(value) + '원' : '확인 불가';
+          row.append(element('p', `이미지 대조 확인 필요 · 최초 추출 ${amountText(entry.extractedBalance)} / 이미지 재확인 ${amountText(entry.observedBalance)} (${entry.observedLabel || '계좌 확인 불가'}). 금액 또는 계좌 연결이 확실하지 않아 자동 적용하지 않습니다.`));
+        }
         const select = element('select');
         const placeholder = element('option', '계좌 선택');
         placeholder.value = '';
@@ -334,6 +360,7 @@ class FamilyAssetUpload extends HTMLElement {
       }
       review.hidden = choices.length === 0;
       status.textContent = (choices.length ? '각 이미지 항목에 해당하는 계좌를 확인해 주세요.' : '가져올 계좌가 없습니다.')
+        + ' 이미지 대조를 통과하지 못한 항목은 원본을 확인하고 금액을 직접 입력해야 합니다.'
         + (draft.ignoredCount ? ` 10만 원 이하 ${draft.ignoredCount}개 항목을 제외했습니다.` : '')
         + (draft.duplicateCount ? ` 겹쳐 찍힌 동일 항목 ${draft.duplicateCount}개를 합쳤습니다.` : '')
         + ' 직접 입력한 원화 잔액도 10만 원 이하면 제외됩니다.';

@@ -2,8 +2,97 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import handler from '../api/asset-import.js';
-import { applyBalanceCorrections, reviewAssetImport, filterSmallBalances, deduplicateImageEntries } from '../lib/asset-import.mjs';
+import { applyBalanceCorrections, reviewAssetImport, filterSmallBalances, deduplicateImageEntries, reconcileImageReading } from '../lib/asset-import.mjs';
 import { logoRegion, accountRowRegion } from '../public/assets/image-regions.mjs';
+
+test('the reported 214,769,255 versus 247,738,866 mismatch cannot be approved by account mapping alone', () => {
+  const entry = { id: 0, label: '미래 연금', balance: 214769255, currency: 'KRW', suggestedId: 2 };
+  const reading = { label: '연금', balance: 247738866, currency: 'KRW', sameAccount: true, singleAccount: true, uncertain: false };
+  const mismatched = reconcileImageReading(entry, reading);
+  assert.equal(mismatched.balance, null);
+  assert.equal(mismatched.verification, 'review');
+  assert.equal(mismatched.suggestedId, undefined);
+  const accounts = [{ id: 2, label: '미래 연금', balance: 210000000 }];
+  assert.equal(reviewAssetImport(accounts, [{ ...mismatched, confirmedAccountId: 2 }]).readyForApproval, false);
+  const [manual] = applyBalanceCorrections([mismatched], [247738866]);
+  assert.equal(reviewAssetImport(accounts, [{ ...manual, confirmedAccountId: 2 }]).readyForApproval, true);
+  const same = { ...reading, balance: entry.balance };
+  assert.equal(reconcileImageReading(entry, same).verification, 'verified');
+  for (const unsafe of [{ ...same, sameAccount: false }, { ...same, singleAccount: false },
+    { ...same, uncertain: true }, { ...same, currency: 'USD' }, { ...same, balance: null }]) {
+    assert.equal(reconcileImageReading(entry, unsafe).verification, 'review');
+  }
+});
+
+test('API separates screenshot reads, signs crop checks, and blocks incomplete or mismatched verification', async () => {
+  const names = ['ASSET_IMPORT_SECRET', 'ASSET_IMPORT_ACCESS', 'ASSET_IMPORT_ACCESS_SHA256', 'ASSET_IMPORT_SCRIPT_URL', 'OPENAI_API_KEY'];
+  const prior = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  const originalFetch = globalThis.fetch;
+  process.env.ASSET_IMPORT_SECRET = 'test-signing-secret-'.repeat(3);
+  process.env.ASSET_IMPORT_ACCESS = 'test1234';
+  process.env.ASSET_IMPORT_SCRIPT_URL = 'https://script.google.com/macros/s/test/exec';
+  process.env.OPENAI_API_KEY = 'test-only';
+  delete process.env.ASSET_IMPORT_ACCESS_SHA256;
+  const png = suffix => 'data:image/png;base64,' + Buffer.from('89504e470d0a1a0a' + suffix, 'hex').toString('base64');
+  const images = [png('00'), png('01')];
+  const accounts = [{ id: 2, label: '연금', balance: 210000000 }, { id: 3, label: 'CMA', balance: 300000 }];
+  let reads = 0;
+  globalThis.fetch = async (url, options) => {
+    if (String(url).startsWith('https://script.google.com')) {
+      const action = JSON.parse(JSON.parse(options.body).payload).action;
+      assert.equal(action, 'snapshot', 'verification must not write to the sheet');
+      return Response.json({ ok: true, revision: 'v1', accounts });
+    }
+    assert.equal(url, 'https://api.openai.com/v1/responses');
+    const body = JSON.parse(options.body);
+    assert.equal(body.model, 'gpt-4.1');
+    const content = body.input[0].content;
+    let output;
+    if (body.text.format.name === 'account_balances') {
+      reads++;
+      assert.equal(content.filter(item => item.type === 'input_image').length, 1);
+      const index = images.indexOf(content.find(item => item.type === 'input_image').image_url);
+      output = { entries: [{ label: index === 0 ? '연금' : 'CMA', balance: index === 0 ? 214769255 : 300001,
+        currency: 'KRW', uncertain: false, row: { imageIndex: 0, x: 0, y: 0, width: 1000, height: 1000 }, icon: null }], totals: [] };
+    } else {
+      assert.equal(content.filter(item => item.type === 'input_image').length, 2);
+      assert.ok(!content.filter(item => item.type === 'input_text').some(item => item.text.includes('214769255')));
+      output = { readings: [
+        { id: 0, label: '연금', balance: 247738866, currency: 'KRW', uncertain: false, sameAccount: true, singleAccount: true },
+        { id: 1, label: 'CMA', balance: 300001, currency: 'KRW', uncertain: false, sameAccount: true, singleAccount: true },
+      ] };
+    }
+    return Response.json({ status: 'completed', output: [{ content: [{ type: 'output_text', text: JSON.stringify(output) }] }] });
+  };
+  async function request(body) {
+    const res = { code: 200, setHeader() {}, status(code) { this.code = code; return this; }, json(value) { this.body = value; } };
+    await handler({ method: 'POST', headers: { 'x-asset-access': 'test1234' }, body }, res);
+    return res;
+  }
+  try {
+    const extracted = await request({ stage: 'extract', images });
+    assert.equal(extracted.code, 200);
+    assert.equal(reads, 2);
+    assert.equal(extracted.body.entries[1].row.imageIndex, 1);
+    assert.equal((await request({ stage: 'review', token: extracted.body.token, mapping: [2, 3] })).code, 409);
+    const verified = await request({ stage: 'verify-images', token: extracted.body.token, entryIds: [0, 1], images });
+    assert.equal(verified.code, 200);
+    assert.equal(verified.body.entries[0].balance, null);
+    assert.equal(verified.body.entries[1].verification, 'verified');
+    const review = await request({ stage: 'review', token: verified.body.token, mapping: [2, 3], corrections: [null, null] });
+    assert.equal(review.body.readyForApproval, false);
+    assert.equal(review.body.token, null);
+    const corrected = await request({ stage: 'review', token: verified.body.token, mapping: [2, 3], corrections: [247738866, null] });
+    assert.equal(corrected.body.readyForApproval, true);
+    assert.ok(corrected.body.token);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const name of names) {
+      if (prior[name] === undefined) delete process.env[name];
+      else process.env[name] = prior[name];
+    }
+  }
+});
 
 test('account previews use full image width and include the whole icon with vertical padding', () => {
   const dimensions = [{ width: 1000, height: 2000 }, { width: 600, height: 1200 }];
