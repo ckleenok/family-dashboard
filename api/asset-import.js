@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { reviewAssetImport, applyBalanceCorrections } from '../lib/asset-import.mjs';
+import { reviewAssetImport, applyBalanceCorrections, filterSmallBalances } from '../lib/asset-import.mjs';
 
 const limit = 4_000_000;
 const integer = { type: 'integer' };
@@ -174,13 +174,14 @@ export default async function handler(req, res) {
     if (body.stage === 'extract') {
       const images = validateImages(body.images);
       const snapshot = await sheet('snapshot');
-      const { entries, totals } = await extract(images);
+      const extracted = await extract(images);
+      const { entries, totals, ignoredCount } = filterSmallBalances(extracted.entries, extracted.totals);
       const prefilled = entries.map((entry, id) => {
         const draft = reviewAssetImport(snapshot.accounts, [{ ...entry, id }]);
         return { ...entry, id, suggestedId: draft.balances.find(account => account.fromImage)?.id };
       });
       return res.json({
-        entries: prefilled, accounts: snapshot.accounts, totals,
+        entries: prefilled, accounts: snapshot.accounts, totals, ignoredCount,
         token: seal('extract', { entries: prefilled, totals, revision: snapshot.revision }),
       });
     }
@@ -189,12 +190,13 @@ export default async function handler(req, res) {
       const snapshot = await sheet('snapshot');
       if (snapshot.revision !== revision || !Array.isArray(body.mapping) ||
           body.mapping.length !== entries.length) throw new Error('Review has changed');
-      const corrected = applyBalanceCorrections(entries, body.corrections);
-      const selected = corrected.flatMap((entry, index) => body.mapping[index] === null ? [] :
-        [{ ...entry, confirmedAccountId: body.mapping[index] }]);
-      const statements = totals.map((total, id) => ({
+      const corrected = applyBalanceCorrections(entries, body.corrections)
+        .map((entry, index) => ({ ...entry, confirmedAccountId: body.mapping[index] }));
+      const filtered = filterSmallBalances(corrected, totals);
+      const selected = filtered.entries.filter(entry => entry.confirmedAccountId !== null);
+      const statements = filtered.totals.map((total, id) => ({
         id, total: total.amount,
-        accountIds: total.entryIndexes.map(index => body.mapping[index]),
+        accountIds: total.entryIndexes.map(index => filtered.entries[index]?.confirmedAccountId),
       }));
       const result = reviewAssetImport(snapshot.accounts, selected, statements);
       const updates = result.balances.filter(account => account.fromImage).map(({ id, balance }) => ({ id, balance }));

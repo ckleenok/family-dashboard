@@ -2,8 +2,23 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import handler from '../api/asset-import.js';
-import { applyBalanceCorrections, reviewAssetImport } from '../lib/asset-import.mjs';
+import { applyBalanceCorrections, reviewAssetImport, filterSmallBalances } from '../lib/asset-import.mjs';
 import { logoRegion } from '../public/assets/image-regions.mjs';
+
+test('balances at or below 100,000 KRW are excluded and scoped totals are adjusted', () => {
+  const entries = [-1, 0, 99999, 100000, 100001].map(balance => ({ balance, currency: 'KRW' }));
+  entries.push({ balance: null, currency: 'KRW' }, { balance: 10, currency: 'USD' });
+  const result = filterSmallBalances(entries, [
+    { label: 'total', entryIndexes: [1, 2, 3, 4], amount: 300000 },
+    { label: 'small', entryIndexes: [2, 3], amount: 199999 },
+  ]);
+  assert.deepEqual(result.entries, entries.slice(4));
+  assert.equal(result.ignoredCount, 4);
+  assert.deepEqual(result.totals, [{ label: 'total', entryIndexes: [0], amount: 100001 }]);
+  const corrected = applyBalanceCorrections([{ balance: null, currency: 'KRW' }], [100000]);
+  assert.equal(filterSmallBalances(corrected).entries.length, 0);
+  assert.deepEqual(filterSmallBalances(entries, [{ entryIndexes: [99], amount: 1 }]).totals[0].entryIndexes, [-1]);
+});
 
 test('logo crops reference the correct image and remain inside its bounds', () => {
   const dimensions = [{ width: 1000, height: 2000 }, { width: 600, height: 1200 }];

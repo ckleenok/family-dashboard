@@ -253,10 +253,12 @@ class FamilyAssetUpload extends HTMLElement {
         return select;
       });
       for (const item of draft.totals) {
-        content.append(element('p', `${item.label} · 이미지에 표시된 합계 ${number.format(item.amount)}원`));
+        content.append(element('p', `${item.label} · 10만 원 이하 제외 후 합계 ${number.format(item.amount)}원`));
       }
       review.hidden = choices.length === 0;
-      status.textContent = choices.length ? '각 이미지 항목에 해당하는 계좌를 확인해 주세요.' : '확인할 계좌를 찾지 못했습니다.';
+      status.textContent = (choices.length ? '각 이미지 항목에 해당하는 계좌를 확인해 주세요.' : '가져올 계좌가 없습니다.')
+        + (draft.ignoredCount ? ` 10만 원 이하 ${draft.ignoredCount}개 항목을 제외했습니다.` : '')
+        + ' 직접 입력한 원화 잔액도 10만 원 이하면 제외됩니다.';
     }));
 
     review.addEventListener('click', run('매칭과 합계를 검증하는 중입니다.', async () => {
