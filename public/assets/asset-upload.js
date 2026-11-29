@@ -45,6 +45,12 @@ class FamilyAssetUpload extends HTMLElement {
       .row{padding:7px 0;border-bottom:1px solid #33445c;overflow-wrap:anywhere}
       .entry-heading{display:flex;align-items:center;gap:10px}
       .account-logo{width:36px;height:36px;object-fit:contain;border-radius:6px;flex-shrink:0}
+      .logo-button{padding:3px;flex-shrink:0;line-height:0}
+      .logo-button:focus-visible{outline:2px solid #8cbfff;outline-offset:3px}
+      .image-viewer{width:min(960px,calc(100vw - 24px))}
+      .image-scroll{overflow:auto;max-height:64dvh;margin-top:12px}
+      .source-image{display:block;max-width:100%;height:auto;margin:auto}
+      .source-image.actual-size{max-width:none;margin:0}
       .row select{display:block;width:100%;margin-top:5px}
       h2{margin:0 0 10px;font-size:1.15rem}
       p{line-height:1.5}
@@ -52,6 +58,30 @@ class FamilyAssetUpload extends HTMLElement {
 
     const open = element('button', '이미지로 데이터 업로드');
     const dialog = element('dialog');
+    const viewer = element('dialog');
+    viewer.className = 'image-viewer';
+    const viewerTitle = element('h2', '로고 원본 확인');
+    viewerTitle.id = 'asset-logo-title';
+    viewer.setAttribute('aria-labelledby', viewerTitle.id);
+    const sourceImage = element('img');
+    sourceImage.className = 'source-image';
+    const imageScroll = element('div');
+    imageScroll.className = 'image-scroll';
+    imageScroll.append(sourceImage);
+    const zoom = element('button', '원본 크기로 확대');
+    zoom.setAttribute('aria-pressed', 'false');
+    zoom.addEventListener('click', () => {
+      const expanded = sourceImage.classList.toggle('actual-size');
+      zoom.textContent = expanded ? '화면에 맞추기' : '원본 크기로 확대';
+      zoom.setAttribute('aria-pressed', String(expanded));
+    });
+    const viewerClose = element('button', '닫기');
+    viewerClose.addEventListener('click', () => viewer.close());
+    const viewerActions = element('div');
+    viewerActions.className = 'actions';
+    viewerActions.append(zoom, viewerClose);
+    viewer.append(viewerTitle, element('p', '잘리지 않은 원본 이미지입니다. 확대 후 스크롤해서 로고를 확인하세요.'), viewerActions, imageScroll);
+    viewer.addEventListener('close', () => sourceImage.removeAttribute('src'));
     const title = element('h2', '이미지로 데이터 업로드');
     title.id = 'asset-upload-title';
     dialog.setAttribute('aria-labelledby', title.id);
@@ -84,7 +114,7 @@ class FamilyAssetUpload extends HTMLElement {
     dialog.append(title, accessLabel, label,
       element('p', '이미지를 OpenAI에 보내 잔액을 추출합니다. 계좌번호가 보이면 업로드 전에 가려 주세요.'),
       status, content, controls);
-    root.append(style, open, dialog);
+    root.append(style, open, dialog, viewer);
 
     let draft;
     let choices = [];
@@ -160,6 +190,7 @@ class FamilyAssetUpload extends HTMLElement {
     close.addEventListener('click', () => dialog.close());
     dialog.addEventListener('cancel', event => { if (running) event.preventDefault(); });
     dialog.addEventListener('close', () => {
+      if (viewer.open) viewer.close();
       access.value = files.value = status.textContent = '';
       content.replaceChildren();
       draft = approval = undefined;
@@ -218,7 +249,23 @@ class FamilyAssetUpload extends HTMLElement {
           logo.src = canvas.toDataURL('image/png');
           logo.alt = `${entry.label} 로고 (업로드 이미지에서 추출)`;
           logo.className = 'account-logo';
-          heading.append(logo);
+          const logoButton = element('button');
+          logoButton.className = 'logo-button';
+          logoButton.type = 'button';
+          logoButton.title = '클릭하여 잘리지 않은 원본 이미지 보기';
+          logoButton.setAttribute('aria-label', `${entry.label} 로고 원본 보기`);
+          logoButton.append(logo);
+          logoButton.addEventListener('click', () => {
+            viewerTitle.textContent = `${entry.label} · 로고 원본 확인`;
+            sourceImage.src = sources[region.imageIndex].src;
+            sourceImage.alt = `${entry.label} 로고가 포함된 업로드 원본 이미지`;
+            sourceImage.classList.remove('actual-size');
+            zoom.textContent = '원본 크기로 확대';
+            zoom.setAttribute('aria-pressed', 'false');
+            imageScroll.scrollTop = imageScroll.scrollLeft = 0;
+            viewer.showModal();
+          });
+          heading.append(logoButton);
         }
         heading.append(element('span', `${entry.label} · ${valid ? number.format(entry.balance) + '원' : '원화 잔액 확인 불가'}${entry.uncertain ? ' · 확인 필요' : ''}`));
         row.append(heading);
