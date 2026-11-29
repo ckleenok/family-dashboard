@@ -13,3 +13,18 @@ export function logoRegion(icon, dimensions) {
   const bottom = Math.ceil((y + height) * image.height / 1000);
   return { imageIndex: icon.imageIndex, x: left, y: top, width: right - left, height: bottom - top };
 }
+
+export function accountRowRegion(row, icon, dimensions) {
+  const rowBox = logoRegion(row, dimensions);
+  const iconBox = logoRegion(icon, dimensions);
+  const base = rowBox ?? iconBox;
+  if (!base) return null;
+  const boxes = [rowBox, iconBox].filter(box => box?.imageIndex === base.imageIndex);
+  const top = Math.min(...boxes.map(box => box.y));
+  const bottom = Math.max(...boxes.map(box => box.y + box.height));
+  const padding = Math.max(12, Math.ceil((bottom - top) * 0.4));
+  const image = dimensions[base.imageIndex];
+  const y = Math.max(0, top - padding);
+  return { imageIndex: base.imageIndex, x: 0, y, width: image.width,
+    height: Math.min(image.height, bottom + padding) - y };
+}

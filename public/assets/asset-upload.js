@@ -1,4 +1,4 @@
-import { logoRegion } from './image-regions.mjs';
+import { accountRowRegion } from './image-regions.mjs';
 
 const number = new Intl.NumberFormat('ko-KR');
 const maxPayload = 4_000_000;
@@ -79,12 +79,28 @@ class FamilyAssetUpload extends HTMLElement {
       zoom.setAttribute('aria-pressed', String(expanded));
     });
     const viewerClose = element('button', '닫기');
+    const showOriginal = element('button', '전체 원본 보기');
+    let originalSource;
+    let rowSource;
+    let viewingOriginal = false;
+    showOriginal.addEventListener('click', () => {
+      viewingOriginal = !viewingOriginal;
+      sourceImage.src = viewingOriginal ? originalSource : rowSource;
+      showOriginal.textContent = viewingOriginal ? '계좌 항목만 보기' : '전체 원본 보기';
+      sourceImage.classList.remove('actual-size');
+      zoom.textContent = '원본 크기로 확대';
+      zoom.setAttribute('aria-pressed', 'false');
+      imageScroll.scrollTop = imageScroll.scrollLeft = 0;
+    });
     viewerClose.addEventListener('click', () => viewer.close());
     const viewerActions = element('div');
     viewerActions.className = 'actions';
-    viewerActions.append(zoom, viewerClose);
+    viewerActions.append(zoom, showOriginal, viewerClose);
     viewer.append(viewerTitle, element('p', '업로드 이미지의 계좌 항목입니다. 확대해서 아이콘과 금액을 확인하세요.'), viewerActions, imageScroll);
-    viewer.addEventListener('close', () => sourceImage.removeAttribute('src'));
+    viewer.addEventListener('close', () => {
+      sourceImage.removeAttribute('src');
+      originalSource = rowSource = undefined;
+    });
     const title = element('h2', '이미지로 데이터 업로드');
     title.id = 'asset-upload-title';
     dialog.setAttribute('aria-labelledby', title.id);
@@ -243,8 +259,8 @@ class FamilyAssetUpload extends HTMLElement {
         const valid = Number.isSafeInteger(entry.balance) && entry.currency === 'KRW';
         const heading = element('div');
         heading.className = 'entry-heading';
-        const rowRegion = logoRegion(entry.row, dimensions);
-        const region = rowRegion ?? logoRegion(entry.icon, dimensions);
+        const rowRegion = accountRowRegion(entry.row, entry.icon, dimensions);
+        const region = rowRegion;
         if (rowRegion) heading.classList.add('with-preview');
         if (region) {
           const canvas = element('canvas');
@@ -267,6 +283,10 @@ class FamilyAssetUpload extends HTMLElement {
           logoButton.append(logo);
           logoButton.addEventListener('click', () => {
             viewerTitle.textContent = `${entry.label} · 계좌 항목 확인`;
+            originalSource = sources[region.imageIndex].src;
+            rowSource = logo.src;
+            viewingOriginal = false;
+            showOriginal.textContent = '전체 원본 보기';
             sourceImage.src = rowRegion ? logo.src : sources[region.imageIndex].src;
             sourceImage.alt = logo.alt;
             sourceImage.classList.remove('actual-size');

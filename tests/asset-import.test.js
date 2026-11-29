@@ -3,7 +3,23 @@ import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import handler from '../api/asset-import.js';
 import { applyBalanceCorrections, reviewAssetImport, filterSmallBalances, deduplicateImageEntries } from '../lib/asset-import.mjs';
-import { logoRegion } from '../public/assets/image-regions.mjs';
+import { logoRegion, accountRowRegion } from '../public/assets/image-regions.mjs';
+
+test('account previews use full image width and include the whole icon with vertical padding', () => {
+  const dimensions = [{ width: 1000, height: 2000 }, { width: 600, height: 1200 }];
+  const row = { imageIndex: 0, x: 300, y: 200, width: 200, height: 40 };
+  const icon = { imageIndex: 0, x: 20, y: 220, width: 60, height: 50 };
+  const region = accountRowRegion(row, icon, dimensions);
+  assert.equal(region.x, 0);
+  assert.equal(region.width, 1000);
+  assert.ok(region.y < 400);
+  assert.ok(region.y + region.height > 540);
+  assert.equal(accountRowRegion(row, { ...icon, imageIndex: 1 }, dimensions).imageIndex, 0);
+  const edge = accountRowRegion({ imageIndex: 0, x: 0, y: 990, width: 1000, height: 10 }, null, dimensions);
+  assert.equal(edge.y + edge.height, 2000);
+  assert.equal(accountRowRegion(null, icon, dimensions).width, 1000);
+  assert.equal(accountRowRegion(null, null, dimensions), null);
+});
 
 test('overlapping screenshots merge identical entries and remap statement components', () => {
   const a = { label: 'CMA 계좌', balance: 200001, currency: 'KRW', uncertain: false, icon: null };
