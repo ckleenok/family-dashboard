@@ -84,6 +84,7 @@ class FamilyAssetUpload extends HTMLElement {
 
     let draft;
     let choices = [];
+    let balanceInputs = [];
     let approval;
     let running = false;
     const showSession = (authenticated) => {
@@ -120,7 +121,7 @@ class FamilyAssetUpload extends HTMLElement {
     const run = (message, callback) => async () => {
       if (running) return;
       running = true;
-      for (const control of [login, logout, scan, review, save, close, access, files, ...choices]) control.disabled = true;
+      for (const control of [login, logout, scan, review, save, close, access, files, ...choices, ...balanceInputs.filter(Boolean)]) control.disabled = true;
       status.textContent = message;
       try {
         await callback();
@@ -128,7 +129,7 @@ class FamilyAssetUpload extends HTMLElement {
         status.textContent = error.message;
       } finally {
         running = false;
-        for (const control of [login, logout, scan, review, save, close, access, files, ...choices]) control.disabled = false;
+        for (const control of [login, logout, scan, review, save, close, access, files, ...choices, ...balanceInputs.filter(Boolean)]) control.disabled = false;
       }
     };
 
@@ -185,8 +186,9 @@ class FamilyAssetUpload extends HTMLElement {
       resetReview();
       draft = await request('extract', { images });
       content.replaceChildren();
-      choices = draft.entries.map(entry => {
-        const row = element('label');
+      balanceInputs = [];
+      choices = draft.entries.map((entry, index) => {
+        const row = element('div');
         row.className = 'row';
         const valid = Number.isSafeInteger(entry.balance) && entry.currency === 'KRW';
         row.append(element('span', `${entry.label} · ${valid ? number.format(entry.balance) + '원' : '원화 잔액 확인 불가'}${entry.uncertain ? ' · 확인 필요' : ''}`));
@@ -196,16 +198,27 @@ class FamilyAssetUpload extends HTMLElement {
         const skip = element('option', '이 항목 제외');
         skip.value = 'skip';
         select.append(placeholder, skip);
-        if (valid) {
-          for (const account of draft.accounts) {
-            const option = element('option', account.label);
-            option.value = String(account.id);
-            select.append(option);
-          }
+        for (const account of draft.accounts) {
+          const option = element('option', account.label);
+          option.value = String(account.id);
+          select.append(option);
         }
+        select.setAttribute('aria-label', `${entry.label} 계좌 선택`);
         if (entry.suggestedId !== undefined) select.value = String(entry.suggestedId);
         select.addEventListener('change', resetReview);
         row.append(select);
+        if (!valid) {
+          const amountLabel = element('label', '이미지를 확인하고 원화 잔액을 직접 입력해 주세요 (원)');
+          const amount = element('input');
+          amount.type = 'number';
+          amount.step = '1';
+          amount.placeholder = '원화 잔액';
+          amount.setAttribute('aria-label', `${entry.label} 원화 잔액`);
+          amount.addEventListener('input', resetReview);
+          balanceInputs[index] = amount;
+          amountLabel.append(amount);
+          row.append(amountLabel);
+        }
         content.append(row);
         return select;
       });
@@ -220,7 +233,15 @@ class FamilyAssetUpload extends HTMLElement {
       resetReview();
       if (!draft || choices.some(choice => !choice.value)) throw new Error('각 항목을 매칭하거나 제외해 주세요.');
       const mapping = choices.map(choice => choice.value === 'skip' ? null : Number(choice.value));
-      const result = await request('review', { token: draft.token, mapping });
+      const corrections = draft.entries.map((entry, index) => {
+        const input = balanceInputs[index];
+        if (!input || mapping[index] === null) return null;
+        if (!input.value.trim() || !Number.isSafeInteger(input.valueAsNumber)) {
+          throw new Error(`${entry.label}: 원화 잔액을 정수로 입력해 주세요.`);
+        }
+        return input.valueAsNumber;
+      });
+      const result = await request('review', { token: draft.token, mapping, corrections });
       const summary = element('section');
       summary.dataset.summary = '';
       for (const account of result.balances.filter(account => account.fromImage)) {

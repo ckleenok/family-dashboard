@@ -2,6 +2,36 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import handler from '../api/asset-import.js';
+import { applyBalanceCorrections, reviewAssetImport } from '../lib/asset-import.mjs';
+
+test('unreadable and foreign-currency entries require manual KRW balances and account matching', () => {
+  const accounts = [{ id: 2, label: 'CMA', balance: 100 }];
+  for (const balance of [0, 12345]) {
+    for (const entry of [
+      { id: 0, label: 'CMA', balance: null, currency: 'KRW', uncertain: true },
+      { id: 0, label: 'CMA', balance: 12, currency: 'USD', uncertain: false },
+    ]) {
+      assert.equal(reviewAssetImport(accounts, [entry]).readyForApproval, false);
+      const [corrected] = applyBalanceCorrections([entry], [balance]);
+      assert.equal(reviewAssetImport(accounts, [corrected]).readyForApproval, false);
+      const matched = { ...corrected, confirmedAccountId: 2 };
+      const result = reviewAssetImport(accounts, [matched]);
+      assert.equal(result.readyForApproval, true);
+      assert.equal(result.proposedTotal, balance);
+      assert.equal(reviewAssetImport(accounts, [matched], [{ id: 0, accountIds: [2], total: balance + 1 }]).readyForApproval, false);
+    }
+  }
+});
+
+test('manual balance corrections reject malformed amounts and preserve extracted balances', () => {
+  const entries = [{ label: 'CMA', balance: null, currency: 'KRW' }];
+  for (const corrections of [[], {}, ['100'], [1.5], [NaN], [Infinity], [Number.MAX_SAFE_INTEGER + 1]]) {
+    assert.throws(() => applyBalanceCorrections(entries, corrections));
+  }
+  assert.deepEqual(applyBalanceCorrections(entries, [null]), entries);
+  assert.equal(applyBalanceCorrections(entries, undefined), entries);
+  assert.throws(() => applyBalanceCorrections([{ balance: 10, currency: 'KRW' }], [20]));
+});
 
 test('upload login sessions enforce authentication, expiry, and request isolation', async () => {
   const names = ['ASSET_IMPORT_SECRET', 'ASSET_IMPORT_ACCESS', 'ASSET_IMPORT_ACCESS_SHA256'];

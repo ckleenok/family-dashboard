@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { reviewAssetImport } from '../lib/asset-import.mjs';
+import { reviewAssetImport, applyBalanceCorrections } from '../lib/asset-import.mjs';
 
 const limit = 4_000_000;
 const integer = { type: 'integer' };
@@ -182,7 +182,8 @@ export default async function handler(req, res) {
       const snapshot = await sheet('snapshot');
       if (snapshot.revision !== revision || !Array.isArray(body.mapping) ||
           body.mapping.length !== entries.length) throw new Error('Review has changed');
-      const selected = entries.flatMap((entry, index) => body.mapping[index] === null ? [] :
+      const corrected = applyBalanceCorrections(entries, body.corrections);
+      const selected = corrected.flatMap((entry, index) => body.mapping[index] === null ? [] :
         [{ ...entry, confirmedAccountId: body.mapping[index] }]);
       const statements = totals.map((total, id) => ({
         id, total: total.amount,
