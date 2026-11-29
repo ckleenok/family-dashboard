@@ -1,1 +1,10 @@
-{"framework":null,"buildCommand":null,"outputDirectory":"public","functions":{"api/asset-import.js":{"maxDuration":60}}}
+{
+  "framework": null,
+  "buildCommand": "node --test tests/asset-import.test.js",
+  "outputDirectory": "public",
+  "functions": {
+    "api/asset-import.js": {
+      "maxDuration": 60
+    }
+  }
+}
