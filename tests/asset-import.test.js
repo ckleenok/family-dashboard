@@ -9,13 +9,15 @@ test('overlapping screenshots merge identical entries and remap statement compon
   const a = { label: 'CMA 계좌', balance: 200001, currency: 'KRW', uncertain: false, icon: null };
   const icon = { imageIndex: 1, x: 10, y: 10, width: 20, height: 20 };
   const b = { label: '예금', balance: 300000, currency: 'KRW', uncertain: false };
-  const entries = [a, b, { ...a, label: ' cma  계좌 ', uncertain: true, icon }, { ...b }];
+  const row = { imageIndex: 1, x: 0, y: 10, width: 1000, height: 80 };
+  const entries = [a, b, { ...a, label: ' cma  계좌 ', uncertain: true, icon, row }, { ...b }];
   const totals = [{ label: 'total', amount: 500001, entryIndexes: [2, 3] }];
   const result = deduplicateImageEntries(entries, totals);
   assert.equal(result.duplicateCount, 2);
   assert.equal(result.entries.length, 2);
   assert.equal(result.entries[0].uncertain, true);
   assert.deepEqual(result.entries[0].icon, icon);
+  assert.deepEqual(result.entries[0].row, row);
   assert.deepEqual(result.totals[0].entryIndexes, [0, 1]);
   assert.equal(a.icon, null);
   assert.equal(a.uncertain, false);
@@ -50,6 +52,8 @@ test('balances at or below 100,000 KRW are excluded and scoped totals are adjust
 
 test('logo crops reference the correct image and remain inside its bounds', () => {
   const dimensions = [{ width: 1000, height: 2000 }, { width: 600, height: 1200 }];
+  assert.deepEqual(logoRegion({ imageIndex: 1, x: 0, y: 100, width: 1000, height: 100 }, dimensions),
+    { imageIndex: 1, x: 0, y: 120, width: 600, height: 120 });
   assert.deepEqual(logoRegion({ imageIndex: 1, x: 100, y: 200, width: 50, height: 25 }, dimensions),
     { imageIndex: 1, x: 60, y: 240, width: 30, height: 30 });
   assert.deepEqual(logoRegion({ imageIndex: 0, x: 950, y: 950, width: 50, height: 50 }, dimensions),

@@ -45,6 +45,9 @@ class FamilyAssetUpload extends HTMLElement {
       .row{padding:7px 0;border-bottom:1px solid #33445c;overflow-wrap:anywhere}
       .entry-heading{display:flex;align-items:center;gap:10px}
       .account-logo{width:36px;height:36px;object-fit:contain;border-radius:6px;flex-shrink:0}
+      .entry-heading.with-preview{align-items:stretch;flex-direction:column}
+      .account-row{display:block;width:100%;max-width:620px;height:auto;border-radius:6px}
+      .row-preview-button{align-self:flex-start;max-width:100%;padding:0;overflow:hidden}
       .logo-button{padding:3px;flex-shrink:0;line-height:0}
       .logo-button:focus-visible{outline:2px solid #8cbfff;outline-offset:3px}
       .image-viewer{width:min(960px,calc(100vw - 24px))}
@@ -80,7 +83,7 @@ class FamilyAssetUpload extends HTMLElement {
     const viewerActions = element('div');
     viewerActions.className = 'actions';
     viewerActions.append(zoom, viewerClose);
-    viewer.append(viewerTitle, element('p', '잘리지 않은 원본 이미지입니다. 확대 후 스크롤해서 로고를 확인하세요.'), viewerActions, imageScroll);
+    viewer.append(viewerTitle, element('p', '업로드 이미지의 계좌 항목입니다. 확대해서 아이콘과 금액을 확인하세요.'), viewerActions, imageScroll);
     viewer.addEventListener('close', () => sourceImage.removeAttribute('src'));
     const title = element('h2', '이미지로 데이터 업로드');
     title.id = 'asset-upload-title';
@@ -240,29 +243,32 @@ class FamilyAssetUpload extends HTMLElement {
         const valid = Number.isSafeInteger(entry.balance) && entry.currency === 'KRW';
         const heading = element('div');
         heading.className = 'entry-heading';
-        const region = logoRegion(entry.icon, dimensions);
+        const rowRegion = logoRegion(entry.row, dimensions);
+        const region = rowRegion ?? logoRegion(entry.icon, dimensions);
+        if (rowRegion) heading.classList.add('with-preview');
         if (region) {
           const canvas = element('canvas');
-          canvas.width = canvas.height = 96;
-          const scale = Math.min(96 / region.width, 96 / region.height);
+          const scale = rowRegion ? Math.min(1, 1240 / region.width) : Math.min(96 / region.width, 96 / region.height);
           const width = region.width * scale;
           const height = region.height * scale;
+          canvas.width = rowRegion ? Math.max(1, Math.round(width)) : 96;
+          canvas.height = rowRegion ? Math.max(1, Math.round(height)) : 96;
           canvas.getContext('2d').drawImage(sources[region.imageIndex],
-            region.x, region.y, region.width, region.height, (96 - width) / 2, (96 - height) / 2, width, height);
+            region.x, region.y, region.width, region.height, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
           const logo = element('img');
           logo.src = canvas.toDataURL('image/png');
-          logo.alt = `${entry.label} 로고 (업로드 이미지에서 추출)`;
-          logo.className = 'account-logo';
+          logo.alt = rowRegion ? `${entry.label} · 아이콘, 금액, 설명이 포함된 원본 계좌 항목` : `${entry.label} 로고 (업로드 이미지에서 추출)`;
+          logo.className = rowRegion ? 'account-row' : 'account-logo';
           const logoButton = element('button');
-          logoButton.className = 'logo-button';
+          logoButton.className = rowRegion ? 'logo-button row-preview-button' : 'logo-button';
           logoButton.type = 'button';
-          logoButton.title = '클릭하여 잘리지 않은 원본 이미지 보기';
-          logoButton.setAttribute('aria-label', `${entry.label} 로고 원본 보기`);
+          logoButton.title = '클릭하여 계좌 항목 확대 보기';
+          logoButton.setAttribute('aria-label', `${entry.label} 계좌 항목 확대 보기`);
           logoButton.append(logo);
           logoButton.addEventListener('click', () => {
-            viewerTitle.textContent = `${entry.label} · 로고 원본 확인`;
-            sourceImage.src = sources[region.imageIndex].src;
-            sourceImage.alt = `${entry.label} 로고가 포함된 업로드 원본 이미지`;
+            viewerTitle.textContent = `${entry.label} · 계좌 항목 확인`;
+            sourceImage.src = rowRegion ? logo.src : sources[region.imageIndex].src;
+            sourceImage.alt = logo.alt;
             sourceImage.classList.remove('actual-size');
             zoom.textContent = '원본 크기로 확대';
             zoom.setAttribute('aria-pressed', 'false');
