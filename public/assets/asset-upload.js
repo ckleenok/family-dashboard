@@ -1,3 +1,5 @@
+import { logoRegion } from './image-regions.mjs';
+
 const number = new Intl.NumberFormat('ko-KR');
 const maxPayload = 4_000_000;
 
@@ -41,6 +43,8 @@ class FamilyAssetUpload extends HTMLElement {
       label{display:block;margin:10px 0} input{display:block;width:100%;margin-top:4px}
       .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
       .row{padding:7px 0;border-bottom:1px solid #33445c;overflow-wrap:anywhere}
+      .entry-heading{display:flex;align-items:center;gap:10px}
+      .account-logo{width:36px;height:36px;object-fit:contain;border-radius:6px;flex-shrink:0}
       .row select{display:block;width:100%;margin-top:5px}
       h2{margin:0 0 10px;font-size:1.15rem}
       p{line-height:1.5}
@@ -184,14 +188,40 @@ class FamilyAssetUpload extends HTMLElement {
       }
       if (JSON.stringify(images).length > maxPayload) throw new Error('이미지가 너무 큽니다. 선택한 사진 수를 줄여 주세요.');
       resetReview();
-      draft = await request('extract', { images });
+      const uniqueImages = [...new Set(images)];
+      draft = await request('extract', { images: uniqueImages });
+      const sources = await Promise.all(uniqueImages.map(async src => {
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        return image;
+      }));
+      const dimensions = sources.map(image => ({ width: image.naturalWidth, height: image.naturalHeight }));
       content.replaceChildren();
       balanceInputs = [];
       choices = draft.entries.map((entry, index) => {
         const row = element('div');
         row.className = 'row';
         const valid = Number.isSafeInteger(entry.balance) && entry.currency === 'KRW';
-        row.append(element('span', `${entry.label} · ${valid ? number.format(entry.balance) + '원' : '원화 잔액 확인 불가'}${entry.uncertain ? ' · 확인 필요' : ''}`));
+        const heading = element('div');
+        heading.className = 'entry-heading';
+        const region = logoRegion(entry.icon, dimensions);
+        if (region) {
+          const canvas = element('canvas');
+          canvas.width = canvas.height = 96;
+          const scale = Math.min(96 / region.width, 96 / region.height);
+          const width = region.width * scale;
+          const height = region.height * scale;
+          canvas.getContext('2d').drawImage(sources[region.imageIndex],
+            region.x, region.y, region.width, region.height, (96 - width) / 2, (96 - height) / 2, width, height);
+          const logo = element('img');
+          logo.src = canvas.toDataURL('image/png');
+          logo.alt = `${entry.label} 로고 (업로드 이미지에서 추출)`;
+          logo.className = 'account-logo';
+          heading.append(logo);
+        }
+        heading.append(element('span', `${entry.label} · ${valid ? number.format(entry.balance) + '원' : '원화 잔액 확인 불가'}${entry.uncertain ? ' · 확인 필요' : ''}`));
+        row.append(heading);
         const select = element('select');
         const placeholder = element('option', '계좌 선택');
         placeholder.value = '';

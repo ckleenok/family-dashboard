@@ -3,6 +3,22 @@ import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import handler from '../api/asset-import.js';
 import { applyBalanceCorrections, reviewAssetImport } from '../lib/asset-import.mjs';
+import { logoRegion } from '../public/assets/image-regions.mjs';
+
+test('logo crops reference the correct image and remain inside its bounds', () => {
+  const dimensions = [{ width: 1000, height: 2000 }, { width: 600, height: 1200 }];
+  assert.deepEqual(logoRegion({ imageIndex: 1, x: 100, y: 200, width: 50, height: 25 }, dimensions),
+    { imageIndex: 1, x: 60, y: 240, width: 30, height: 30 });
+  assert.deepEqual(logoRegion({ imageIndex: 0, x: 950, y: 950, width: 50, height: 50 }, dimensions),
+    { imageIndex: 0, x: 950, y: 1900, width: 50, height: 100 });
+  for (const icon of [null, {}, { imageIndex: 2, x: 0, y: 0, width: 10, height: 10 },
+    { imageIndex: 0, x: -1, y: 0, width: 10, height: 10 },
+    { imageIndex: 0, x: 990, y: 0, width: 20, height: 10 },
+    { imageIndex: 0, x: 0, y: 0, width: 0, height: 10 },
+    { imageIndex: 0, x: 0.5, y: 0, width: 10, height: 10 }]) {
+    assert.equal(logoRegion(icon, dimensions), null);
+  }
+});
 
 test('unreadable and foreign-currency entries require manual KRW balances and account matching', () => {
   const accounts = [{ id: 2, label: 'CMA', balance: 100 }];
