@@ -107,7 +107,8 @@ class FamilyAssetUpload extends HTMLElement {
     const login = element('button', '로그인 · 30일 유지');
     const logout = element('button', '로그아웃');
     const review = element('button', '매칭 및 합계 검증');
-    const save = element('button', '승인하고 새 행 저장');
+    const save = element('button', '구글 시트에 업데이트');
+    save.disabled = true;
     const close = element('button', '닫기');
     review.hidden = save.hidden = true;
     controls.append(login, logout, scan, review, save, close);
@@ -138,6 +139,7 @@ class FamilyAssetUpload extends HTMLElement {
       if (approval) status.textContent = '매칭이 바뀌었습니다. 합계를 다시 검증해 주세요.';
       approval = undefined;
       save.hidden = true;
+      save.disabled = true;
       content.querySelector('[data-summary]')?.remove();
     };
     const request = async (stage, data) => {
@@ -163,7 +165,9 @@ class FamilyAssetUpload extends HTMLElement {
         status.textContent = error.message;
       } finally {
         running = false;
-        for (const control of [login, logout, scan, review, save, close, access, files, ...choices, ...balanceInputs.filter(Boolean)]) control.disabled = false;
+        for (const control of [login, logout, scan, review, save, close, access, files, ...choices, ...balanceInputs.filter(Boolean)]) {
+          control.disabled = control === save ? !approval : false;
+        }
       }
     };
 
@@ -330,14 +334,30 @@ class FamilyAssetUpload extends HTMLElement {
       }
       summary.append(element('p', `업로드 대상 계좌 합계 · ${number.format(result.previousTotal)}원 → ${number.format(result.proposedTotal)}원`));
       content.append(summary);
+      save.hidden = false;
       if (!result.readyForApproval) {
         status.textContent = result.issues.some(issue => issue.type === 'statement_total')
           ? '이미지에 표시된 합계와 매칭한 잔액이 일치하지 않습니다.'
           : '중복 계좌의 잔액이 다르거나 저장할 수 있는 계좌가 없습니다.';
+        summary.append(element('p', '검증을 통과하지 못해 업데이트할 수 없습니다. 아래 항목을 수정하고 다시 검증해 주세요.'));
+        for (const issue of result.issues) {
+          const account = draft.accounts.find(item => item.id === issue.accountId);
+          const entry = draft.entries.find(item => item.id === issue.entryId);
+          const message = issue.type === 'conflicting_balance'
+            ? `${account?.label ?? '동일 계좌'}: 서로 다른 잔액이 매칭되어 있습니다. 계좌 선택을 확인하거나 중복 항목을 제외해 주세요.`
+            : issue.type === 'statement_total'
+              ? '이미지의 합계와 선택한 계좌 금액이 일치하지 않습니다. 금액과 제외한 항목을 확인해 주세요.'
+              : `${entry?.label ?? '계좌 항목'}: 계좌 선택과 원화 잔액을 확인해 주세요.`;
+          summary.append(element('p', message));
+        }
+        if (!result.matchedCount) summary.append(element('p', '업데이트할 10만 원 초과 원화 계좌가 없습니다.'));
         return;
       }
       approval = result.token;
-      save.hidden = false;
+      const today = new Intl.DateTimeFormat('ko-KR', {
+        timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit',
+      }).format(new Date());
+      summary.append(element('p', `검증 완료. 업데이트 버튼을 누르면 오늘(${today}) 날짜로 시트 마지막 기록 다음 행에 추가합니다. 선택하지 않은 계좌와 수식은 이전 행에서 이어집니다.`));
       status.textContent = `${result.matchedCount}개 계좌 검증 완료. 나머지 계좌는 이전 값을 유지합니다.`;
     }));
 
