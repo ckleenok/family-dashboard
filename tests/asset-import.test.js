@@ -7,7 +7,7 @@ test('upload login sessions enforce authentication, expiry, and request isolatio
   const names = ['ASSET_IMPORT_SECRET', 'ASSET_IMPORT_ACCESS', 'ASSET_IMPORT_ACCESS_SHA256'];
   const prior = Object.fromEntries(names.map(name => [name, process.env[name]]));
   process.env.ASSET_IMPORT_SECRET = 'test-signing-secret-'.repeat(3);
-  process.env.ASSET_IMPORT_ACCESS = 'test-access-code-'.repeat(3);
+  process.env.ASSET_IMPORT_ACCESS = 'test1234';
   delete process.env.ASSET_IMPORT_ACCESS_SHA256;
   async function request(stage, headers = {}, body = { stage }) {
     const res = {
@@ -27,6 +27,9 @@ test('upload login sessions enforce authentication, expiry, and request isolatio
   }
   try {
     assert.equal((await request('session')).body.authenticated, false);
+    process.env.ASSET_IMPORT_ACCESS = 'test123';
+    assert.equal((await request('login', { 'x-asset-access': 'test123' })).statusCode, 401);
+    process.env.ASSET_IMPORT_ACCESS = 'test1234';
     assert.equal((await request('login', { 'x-asset-access': 'wrong' })).statusCode, 401);
     const login = await request('login', { 'x-asset-access': process.env.ASSET_IMPORT_ACCESS });
     assert.equal(login.body.authenticated, true);

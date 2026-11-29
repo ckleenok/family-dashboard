@@ -51,10 +51,11 @@ class FamilyAssetUpload extends HTMLElement {
     const title = element('h2', '이미지로 데이터 업로드');
     title.id = 'asset-upload-title';
     dialog.setAttribute('aria-labelledby', title.id);
-    const accessLabel = element('label', '처음 한 번 업로드 접근 코드로 로그인하세요');
+    const accessLabel = element('label', '비밀번호 (8자 이상)');
     const access = element('input');
     access.type = 'password';
-    access.autocomplete = 'off';
+    access.autocomplete = 'current-password';
+    access.minLength = 8;
     access.maxLength = 256;
     accessLabel.append(access);
     const label = element('label', '계좌 스크린샷 (최대 8장)');
@@ -141,7 +142,7 @@ class FamilyAssetUpload extends HTMLElement {
       })();
     });
     login.addEventListener('click', run('로그인하는 중입니다.', async () => {
-      if (!access.value.trim()) throw new Error('접근 코드를 입력해 주세요.');
+      if (!access.value.trim()) throw new Error('비밀번호를 입력해 주세요.');
       const result = await request('login', {});
       showSession(result.authenticated);
       status.textContent = '로그인했습니다. 이미지를 선택해 주세요.';

@@ -148,16 +148,16 @@ export default async function handler(req, res) {
   const access = req.headers['x-asset-access'];
   const passphrase = process.env.ASSET_IMPORT_ACCESS;
   const expected = process.env.ASSET_IMPORT_ACCESS_SHA256 ??
-    (passphrase?.length >= 24 ? createHash('sha256').update(passphrase).digest('hex') : null);
+    (passphrase?.length >= 8 ? createHash('sha256').update(passphrase).digest('hex') : null);
   const validAccess = typeof access === 'string' && access.length <= 256 && expected &&
     equal(createHash('sha256').update(access).digest('hex'), expected);
   if (body.stage === 'login' && sessionRequest) {
-    if (!validAccess) return res.status(401).json({ error: '업로드 접근 코드를 확인해 주세요.' });
+    if (!validAccess) return res.status(401).json({ error: '비밀번호를 확인해 주세요.' });
     setSession(seal('session', {}, sessionAge * 1000), sessionAge);
     return res.json({ authenticated: true });
   }
   if (!authenticated && !validAccess) {
-    return res.status(401).json({ error: '로그인이 필요합니다. 업로드 접근 코드를 입력해 주세요.' });
+    return res.status(401).json({ error: '로그인이 필요합니다. 비밀번호를 입력해 주세요.' });
   }
   if (!process.env.ASSET_IMPORT_SECRET || process.env.ASSET_IMPORT_SECRET.length < 32 ||
       !process.env.ASSET_IMPORT_SCRIPT_URL || !process.env.OPENAI_API_KEY) {
