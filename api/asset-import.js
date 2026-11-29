@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { reviewAssetImport, applyBalanceCorrections, filterSmallBalances } from '../lib/asset-import.mjs';
+import { reviewAssetImport, applyBalanceCorrections, filterSmallBalances, deduplicateImageEntries } from '../lib/asset-import.mjs';
 
 const limit = 4_000_000;
 const integer = { type: 'integer' };
@@ -175,13 +175,14 @@ export default async function handler(req, res) {
       const images = validateImages(body.images);
       const snapshot = await sheet('snapshot');
       const extracted = await extract(images);
-      const { entries, totals, ignoredCount } = filterSmallBalances(extracted.entries, extracted.totals);
+      const unique = deduplicateImageEntries(extracted.entries, extracted.totals);
+      const { entries, totals, ignoredCount } = filterSmallBalances(unique.entries, unique.totals);
       const prefilled = entries.map((entry, id) => {
         const draft = reviewAssetImport(snapshot.accounts, [{ ...entry, id }]);
         return { ...entry, id, suggestedId: draft.balances.find(account => account.fromImage)?.id };
       });
       return res.json({
-        entries: prefilled, accounts: snapshot.accounts, totals, ignoredCount,
+        entries: prefilled, accounts: snapshot.accounts, totals, ignoredCount, duplicateCount: unique.duplicateCount,
         token: seal('extract', { entries: prefilled, totals, revision: snapshot.revision }),
       });
     }

@@ -2,8 +2,36 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import handler from '../api/asset-import.js';
-import { applyBalanceCorrections, reviewAssetImport, filterSmallBalances } from '../lib/asset-import.mjs';
+import { applyBalanceCorrections, reviewAssetImport, filterSmallBalances, deduplicateImageEntries } from '../lib/asset-import.mjs';
 import { logoRegion } from '../public/assets/image-regions.mjs';
+
+test('overlapping screenshots merge identical entries and remap statement components', () => {
+  const a = { label: 'CMA 계좌', balance: 200001, currency: 'KRW', uncertain: false, icon: null };
+  const icon = { imageIndex: 1, x: 10, y: 10, width: 20, height: 20 };
+  const b = { label: '예금', balance: 300000, currency: 'KRW', uncertain: false };
+  const entries = [a, b, { ...a, label: ' cma  계좌 ', uncertain: true, icon }, { ...b }];
+  const totals = [{ label: 'total', amount: 500001, entryIndexes: [2, 3] }];
+  const result = deduplicateImageEntries(entries, totals);
+  assert.equal(result.duplicateCount, 2);
+  assert.equal(result.entries.length, 2);
+  assert.equal(result.entries[0].uncertain, true);
+  assert.deepEqual(result.entries[0].icon, icon);
+  assert.deepEqual(result.totals[0].entryIndexes, [0, 1]);
+  assert.equal(a.icon, null);
+  assert.equal(a.uncertain, false);
+  const matched = result.entries.map((entry, index) => ({ ...entry, confirmedAccountId: index + 1 }));
+  assert.equal(reviewAssetImport([{ id: 1, label: 'a', balance: 0 }, { id: 2, label: 'b', balance: 0 }], matched,
+    [{ id: 0, total: result.totals[0].amount, accountIds: [1, 2] }]).readyForApproval, true);
+});
+
+test('different balances, currencies, labels and unreadable entries are preserved', () => {
+  const entry = { label: 'CMA', balance: 200000, currency: 'KRW' };
+  const entries = [entry, { ...entry, balance: 200001 }, { ...entry, currency: 'USD' },
+    { ...entry, label: '예금' }, { ...entry, balance: null }, { ...entry, balance: null }];
+  assert.equal(deduplicateImageEntries(entries).entries.length, entries.length);
+  const result = deduplicateImageEntries([entry, { ...entry }], [{ amount: 200000, entryIndexes: [0, 1, 99] }]);
+  assert.deepEqual(result.totals[0].entryIndexes, [0, -1]);
+});
 
 test('balances at or below 100,000 KRW are excluded and scoped totals are adjusted', () => {
   const entries = [-1, 0, 99999, 100000, 100001].map(balance => ({ balance, currency: 'KRW' }));

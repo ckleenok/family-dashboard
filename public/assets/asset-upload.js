@@ -305,6 +305,7 @@ class FamilyAssetUpload extends HTMLElement {
       review.hidden = choices.length === 0;
       status.textContent = (choices.length ? '각 이미지 항목에 해당하는 계좌를 확인해 주세요.' : '가져올 계좌가 없습니다.')
         + (draft.ignoredCount ? ` 10만 원 이하 ${draft.ignoredCount}개 항목을 제외했습니다.` : '')
+        + (draft.duplicateCount ? ` 겹쳐 찍힌 동일 항목 ${draft.duplicateCount}개를 합쳤습니다.` : '')
         + ' 직접 입력한 원화 잔액도 10만 원 이하면 제외됩니다.';
     }));
 
