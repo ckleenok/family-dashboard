@@ -1,0 +1,252 @@
+const number = new Intl.NumberFormat('ko-KR');
+const maxPayload = 4_000_000;
+
+function element(tag, text) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+async function resize(file, edge, quality) {
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const ratio = Math.min(1, edge / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = element('canvas');
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio));
+    const context = canvas.getContext('2d', { alpha: false });
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', quality);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+class FamilyAssetUpload extends HTMLElement {
+  connectedCallback() {
+    if (this.shadowRoot) return;
+    const root = this.attachShadow({ mode: 'open' });
+    const style = element('style', `
+      :host{display:block;margin-bottom:12px;color:inherit}
+      [hidden]{display:none!important}
+      dialog{color:#e5eefb;background:#111b2b;border:1px solid #33445c;border-radius:12px;width:min(620px,calc(100vw - 32px));max-height:86dvh;padding:18px;box-sizing:border-box}
+      dialog::backdrop{background:#050912c9}
+      button,input,select{font:inherit;color:inherit;background:#17263a;border:1px solid #516681;border-radius:7px;padding:7px;max-width:100%;box-sizing:border-box}
+      button{cursor:pointer} button:disabled{opacity:.55;cursor:default}
+      label{display:block;margin:10px 0} input{display:block;width:100%;margin-top:4px}
+      .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+      .row{padding:7px 0;border-bottom:1px solid #33445c;overflow-wrap:anywhere}
+      .row select{display:block;width:100%;margin-top:5px}
+      h2{margin:0 0 10px;font-size:1.15rem}
+      p{line-height:1.5}
+    `);
+
+    const open = element('button', '이미지로 데이터 업로드');
+    const dialog = element('dialog');
+    const title = element('h2', '이미지로 데이터 업로드');
+    title.id = 'asset-upload-title';
+    dialog.setAttribute('aria-labelledby', title.id);
+    const accessLabel = element('label', '처음 한 번 업로드 접근 코드로 로그인하세요');
+    const access = element('input');
+    access.type = 'password';
+    access.autocomplete = 'off';
+    access.maxLength = 256;
+    accessLabel.append(access);
+    const label = element('label', '계좌 스크린샷 (최대 8장)');
+    const files = element('input');
+    files.type = 'file';
+    files.accept = 'image/*';
+    files.multiple = true;
+    label.append(files);
+    const status = element('p');
+    status.setAttribute('role', 'status');
+    const content = element('div');
+    const controls = element('div');
+    controls.className = 'actions';
+    const scan = element('button', '이미지 분석');
+    const login = element('button', '로그인 · 30일 유지');
+    const logout = element('button', '로그아웃');
+    const review = element('button', '매칭 및 합계 검증');
+    const save = element('button', '승인하고 새 행 저장');
+    const close = element('button', '닫기');
+    review.hidden = save.hidden = true;
+    controls.append(login, logout, scan, review, save, close);
+    dialog.append(title, accessLabel, label,
+      element('p', '이미지를 OpenAI에 보내 잔액을 추출합니다. 계좌번호가 보이면 업로드 전에 가려 주세요.'),
+      status, content, controls);
+    root.append(style, open, dialog);
+
+    let draft;
+    let choices = [];
+    let approval;
+    let running = false;
+    const showSession = (authenticated) => {
+      accessLabel.hidden = login.hidden = authenticated;
+      logout.hidden = scan.hidden = label.hidden = !authenticated;
+      access.value = '';
+      if (!authenticated) {
+        draft = approval = undefined;
+        choices = [];
+        files.value = '';
+        content.replaceChildren();
+        review.hidden = save.hidden = true;
+      }
+    };
+    showSession(false);
+    const resetReview = () => {
+      if (approval) status.textContent = '매칭이 바뀌었습니다. 합계를 다시 검증해 주세요.';
+      approval = undefined;
+      save.hidden = true;
+      content.querySelector('[data-summary]')?.remove();
+    };
+    const request = async (stage, data) => {
+      const response = await fetch('/api/asset-import', {
+        method: 'POST', cache: 'no-store', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-Asset-Request': '1',
+          ...(stage === 'login' ? { 'X-Asset-Access': access.value.trim() } : {}) },
+        body: JSON.stringify({ ...data, stage }),
+      });
+      const result = await response.json();
+      if (response.status === 401) showSession(false);
+      if (!response.ok) throw new Error(result.error || '서버 응답 오류');
+      return result;
+    };
+    const run = (message, callback) => async () => {
+      if (running) return;
+      running = true;
+      for (const control of [login, logout, scan, review, save, close, access, files, ...choices]) control.disabled = true;
+      status.textContent = message;
+      try {
+        await callback();
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        running = false;
+        for (const control of [login, logout, scan, review, save, close, access, files, ...choices]) control.disabled = false;
+      }
+    };
+
+    open.addEventListener('click', () => {
+      dialog.showModal();
+      run('로그인 상태를 확인하는 중입니다.', async () => {
+        const result = await request('session', {});
+        showSession(result.authenticated);
+        status.textContent = result.authenticated ? '로그인되어 있습니다. 이미지를 선택해 주세요.'
+          : '한 번 로그인하면 이 브라우저에서 30일간 유지됩니다. 공용 기기에서는 사용 후 로그아웃해 주세요.';
+      })();
+    });
+    login.addEventListener('click', run('로그인하는 중입니다.', async () => {
+      if (!access.value.trim()) throw new Error('접근 코드를 입력해 주세요.');
+      const result = await request('login', {});
+      showSession(result.authenticated);
+      status.textContent = '로그인했습니다. 이미지를 선택해 주세요.';
+    }));
+    logout.addEventListener('click', run('로그아웃하는 중입니다.', async () => {
+      await request('logout', {});
+      showSession(false);
+      status.textContent = '로그아웃했습니다.';
+    }));
+    close.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('cancel', event => { if (running) event.preventDefault(); });
+    dialog.addEventListener('close', () => {
+      access.value = files.value = status.textContent = '';
+      content.replaceChildren();
+      draft = approval = undefined;
+      choices = [];
+      review.hidden = save.hidden = true;
+    });
+    files.addEventListener('change', () => {
+      draft = undefined;
+      choices = [];
+      review.hidden = true;
+      resetReview();
+      content.replaceChildren();
+    });
+
+    scan.addEventListener('click', run('이미지를 분석하는 중입니다.', async () => {
+      const selected = Array.from(files.files);
+      if (selected.length < 1 || selected.length > 8) throw new Error('이미지를 1~8장 선택해 주세요.');
+      if (selected.some(file => file.size > 18_000_000)) throw new Error('사진 한 장은 18MB 이하여야 합니다.');
+      const images = [];
+      for (const file of selected) {
+        try {
+          images.push(await resize(file, 2800, .88));
+        } catch {
+          throw new Error('이 사진 형식을 열 수 없습니다. 스크린샷, JPG 또는 PNG를 선택해 주세요.');
+        }
+      }
+      if (JSON.stringify(images).length > maxPayload) throw new Error('이미지가 너무 큽니다. 선택한 사진 수를 줄여 주세요.');
+      resetReview();
+      draft = await request('extract', { images });
+      content.replaceChildren();
+      choices = draft.entries.map(entry => {
+        const row = element('label');
+        row.className = 'row';
+        const valid = Number.isSafeInteger(entry.balance) && entry.currency === 'KRW';
+        row.append(element('span', `${entry.label} · ${valid ? number.format(entry.balance) + '원' : '원화 잔액 확인 불가'}${entry.uncertain ? ' · 확인 필요' : ''}`));
+        const select = element('select');
+        const placeholder = element('option', '계좌 선택');
+        placeholder.value = '';
+        const skip = element('option', '이 항목 제외');
+        skip.value = 'skip';
+        select.append(placeholder, skip);
+        if (valid) {
+          for (const account of draft.accounts) {
+            const option = element('option', account.label);
+            option.value = String(account.id);
+            select.append(option);
+          }
+        }
+        if (entry.suggestedId !== undefined) select.value = String(entry.suggestedId);
+        select.addEventListener('change', resetReview);
+        row.append(select);
+        content.append(row);
+        return select;
+      });
+      for (const item of draft.totals) {
+        content.append(element('p', `${item.label} · 이미지에 표시된 합계 ${number.format(item.amount)}원`));
+      }
+      review.hidden = choices.length === 0;
+      status.textContent = choices.length ? '각 이미지 항목에 해당하는 계좌를 확인해 주세요.' : '확인할 계좌를 찾지 못했습니다.';
+    }));
+
+    review.addEventListener('click', run('매칭과 합계를 검증하는 중입니다.', async () => {
+      resetReview();
+      if (!draft || choices.some(choice => !choice.value)) throw new Error('각 항목을 매칭하거나 제외해 주세요.');
+      const mapping = choices.map(choice => choice.value === 'skip' ? null : Number(choice.value));
+      const result = await request('review', { token: draft.token, mapping });
+      const summary = element('section');
+      summary.dataset.summary = '';
+      for (const account of result.balances.filter(account => account.fromImage)) {
+        const name = draft.accounts.find(item => item.id === account.id)?.label;
+        summary.append(element('div', `${name} · ${number.format(account.priorBalance)}원 → ${number.format(account.balance)}원`));
+      }
+      summary.append(element('p', `업로드 대상 계좌 합계 · ${number.format(result.previousTotal)}원 → ${number.format(result.proposedTotal)}원`));
+      content.append(summary);
+      if (!result.readyForApproval) {
+        status.textContent = result.issues.some(issue => issue.type === 'statement_total')
+          ? '이미지에 표시된 합계와 매칭한 잔액이 일치하지 않습니다.'
+          : '중복 계좌의 잔액이 다르거나 저장할 수 있는 계좌가 없습니다.';
+        return;
+      }
+      approval = result.token;
+      save.hidden = false;
+      status.textContent = `${result.matchedCount}개 계좌 검증 완료. 나머지 계좌는 이전 값을 유지합니다.`;
+    }));
+
+    save.addEventListener('click', run('승인된 잔액을 저장하는 중입니다.', async () => {
+      if (!approval) return;
+      const token = approval;
+      resetReview();
+      const result = await request('commit', { token });
+      status.textContent = `${result.row}행에 저장했습니다. 자산현황을 갱신합니다.`;
+      window.location.reload();
+    }));
+  }
+}
+customElements.define('family-asset-upload', FamilyAssetUpload);

@@ -1,0 +1,58 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash, createHmac } from 'node:crypto';
+import handler from '../api/asset-import.js';
+
+test('upload login sessions enforce authentication, expiry, and request isolation', async () => {
+  const names = ['ASSET_IMPORT_SECRET', 'ASSET_IMPORT_ACCESS', 'ASSET_IMPORT_ACCESS_SHA256'];
+  const prior = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  process.env.ASSET_IMPORT_SECRET = 'test-signing-secret-'.repeat(3);
+  process.env.ASSET_IMPORT_ACCESS = 'test-access-code-'.repeat(3);
+  delete process.env.ASSET_IMPORT_ACCESS_SHA256;
+  async function request(stage, headers = {}, body = { stage }) {
+    const res = {
+      statusCode: 200, headers: {},
+      setHeader(name, value) { this.headers[name] = value; },
+      status(value) { this.statusCode = value; return this; },
+      json(value) { this.body = value; return this; },
+    };
+    await handler({ method: 'POST', headers: {
+      host: 'dashboard.example', origin: 'https://dashboard.example', 'x-asset-request': '1', ...headers,
+    }, body }, res);
+    return res;
+  }
+  function signed(stage, expiry) {
+    const value = Buffer.from(JSON.stringify({ stage, data: {}, expiry })).toString('base64url');
+    return value + '.' + createHmac('sha256', process.env.ASSET_IMPORT_SECRET).update(value).digest('base64url');
+  }
+  try {
+    assert.equal((await request('session')).body.authenticated, false);
+    assert.equal((await request('login', { 'x-asset-access': 'wrong' })).statusCode, 401);
+    const login = await request('login', { 'x-asset-access': process.env.ASSET_IMPORT_ACCESS });
+    assert.equal(login.body.authenticated, true);
+    const setCookie = login.headers['Set-Cookie'];
+    assert.match(setCookie, /HttpOnly; Secure; SameSite=Strict; Max-Age=2592000/);
+    const cookie = setCookie.split(';')[0];
+    assert.equal((await request('session', { cookie })).body.authenticated, true);
+    assert.equal((await request('session', { cookie: cookie + 'x' })).body.authenticated, false);
+    for (const token of [signed('session', Date.now() - 1000), signed('extract', Date.now() + 10000)]) {
+      assert.equal((await request('session', { cookie: '__Host-asset-session=' + token })).body.authenticated, false);
+    }
+    assert.equal((await request('session', { cookie, 'x-asset-request': undefined })).statusCode, 401);
+    assert.equal((await request('logout', { cookie, origin: 'https://other.example' })).statusCode, 403);
+    assert.equal((await request('extract')).statusCode, 401);
+    assert.equal((await request('login', {}, '{')).statusCode, 400);
+    const logout = await request('logout', { cookie });
+    assert.match(logout.headers['Set-Cookie'], /Max-Age=0/);
+    assert.equal(logout.body.authenticated, false);
+    process.env.ASSET_IMPORT_ACCESS_SHA256 = createHash('sha256').update(process.env.ASSET_IMPORT_ACCESS).digest('hex');
+    assert.equal((await request('login', { 'x-asset-access': process.env.ASSET_IMPORT_ACCESS })).body.authenticated, true);
+    process.env.ASSET_IMPORT_SECRET = 'rotated-secret-'.repeat(4);
+    assert.equal((await request('session', { cookie })).body.authenticated, false);
+  } finally {
+    for (const name of names) {
+      if (prior[name] === undefined) delete process.env[name];
+      else process.env[name] = prior[name];
+    }
+  }
+});
